@@ -127,7 +127,7 @@ func TestPlanAndApply(t *testing.T) {
 		"skills/other/SKILL.md": "release other",
 	})
 	m, _ := LoadManifest(claude)
-	p, err := NewPlan(claude, v1, "v1.0.0", m)
+	p, err := NewPlan(claude, v1, "v1.0.0", m, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestPlanAndApply(t *testing.T) {
 		"skills/other/SKILL.md": "release other",
 	})
 	os.WriteFile(filepath.Join(claude, "skills/a/SKILL.md"), []byte("local a"), 0o644)
-	p, err = NewPlan(claude, v2, "v2.0.0", m)
+	p, err = NewPlan(claude, v2, "v2.0.0", m, true)
 	if err != nil {
 		t.Fatal(err)
 	}

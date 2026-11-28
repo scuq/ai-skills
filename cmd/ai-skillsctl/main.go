@@ -1,5 +1,5 @@
-// ai-skillsctl installs and updates the skills and agents of the ai-skills
-// repository in the Claude configuration directory, from a GitHub release.
+// ai-skillsctl installs skills for Claude Code and Codex from a GitHub release.
+// It also installs agent definitions for Claude Code.
 //
 // Usage:
 //
@@ -8,8 +8,10 @@
 //	ai-skillsctl self-update [--version TAG] [--force] [options]
 //	ai-skillsctl version
 //
-// Options:
+// Options for update and status:
 //
+//	--target TARGET    both, claude, or codex
+//	--codex-dir DIR    Codex skills root (default: ~/.agents)
 //	--claude-dir DIR   Claude configuration directory
 //	                   (default: $CLAUDE_CONFIG_DIR, or ~/.claude)
 //	--repo OWNER/NAME  GitHub repository (default: scuq/ai-skills)
@@ -69,6 +71,9 @@ Options:
   --force            Move local changes to a backup and continue
   --dry-run          Show the changes, but do not change files
   --offline          Do not look for the latest release
+  --target TARGET    Target for update and status: both, claude, or codex
+                     (default: both, or the only directory flag given)
+  --codex-dir DIR    Codex skills root (default: ~/.agents)
   --claude-dir DIR   Claude configuration directory
                      (default: $CLAUDE_CONFIG_DIR, or ~/.claude)
   --repo OWNER/NAME  GitHub repository (default: scuq/ai-skills)
@@ -123,9 +128,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return exitError
 }
 
-// globals holds the options that all commands accept.
+// globals holds the release and destination options.
 type globals struct {
 	claudeDir string
+	codexDir  string
+	target    string
 	repo      string
 	apiURL    string
 }
@@ -133,6 +140,10 @@ type globals struct {
 func newFlagSet(name string, g *globals) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	if name != "self-update" {
+		fs.StringVar(&g.target, "target", "", "")
+		fs.StringVar(&g.codexDir, "codex-dir", homeDirectory(".agents"), "")
+	}
 	fs.StringVar(&g.claudeDir, "claude-dir", defaultClaudeDir(), "")
 	fs.StringVar(&g.repo, "repo", defaultRepo, "")
 	// api-url is for tests. The usage text does not show it.
@@ -140,7 +151,7 @@ func newFlagSet(name string, g *globals) *flag.FlagSet {
 	return fs
 }
 
-func parse(fs *flag.FlagSet, g *globals, args []string) error {
+func parse(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
@@ -150,9 +161,6 @@ func parse(fs *flag.FlagSet, g *globals, args []string) error {
 	if fs.NArg() > 0 {
 		return usageError{fmt.Errorf("argument %q is not an option", fs.Arg(0))}
 	}
-	if g.claudeDir == "" {
-		return usageError{errors.New("the home directory is unknown, set --claude-dir")}
-	}
 	return nil
 }
 
@@ -160,15 +168,95 @@ func defaultClaudeDir() string {
 	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
 		return dir
 	}
+	return homeDirectory(".claude")
+}
+
+func homeDirectory(name string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".claude")
+	return filepath.Join(home, name)
 }
 
 func (g globals) client() *release.Client {
 	return &release.Client{APIURL: g.apiURL, Repo: g.repo, Token: os.Getenv("GITHUB_TOKEN")}
+}
+
+type destination struct {
+	name string
+	dir  string
+}
+
+func (g globals) destinations(fs *flag.FlagSet) ([]destination, error) {
+	claudeSet, codexSet, targetSet := false, false, false
+	fs.Visit(func(opt *flag.Flag) {
+		switch opt.Name {
+		case "claude-dir":
+			claudeSet = true
+		case "codex-dir":
+			codexSet = true
+		case "target":
+			targetSet = true
+		}
+	})
+	// Keep calls with an explicit Claude directory scoped to Claude.
+	target := g.target
+	if !targetSet {
+		switch {
+		case claudeSet && !codexSet:
+			target = "claude"
+		case codexSet && !claudeSet:
+			target = "codex"
+		default:
+			target = "both"
+		}
+	}
+	claude := destination{"claude", g.claudeDir}
+	codex := destination{"codex", g.codexDir}
+	var destinations []destination
+	switch target {
+	case "claude":
+		destinations = []destination{claude}
+	case "codex":
+		destinations = []destination{codex}
+	case "both":
+		destinations = []destination{claude, codex}
+	default:
+		return nil, usageError{fmt.Errorf("unknown target %q, use both, claude, or codex", target)}
+	}
+
+	for i, dest := range destinations {
+		if dest.dir == "" {
+			return nil, usageError{fmt.Errorf("set --%s-dir to a directory", dest.name)}
+		}
+		path, err := filepath.Abs(dest.dir)
+		if err != nil {
+			return nil, err
+		}
+		destinations[i].dir = path
+	}
+	if err := separateDestinations(destinations); err != nil {
+		return nil, usageError{err}
+	}
+	return destinations, nil
+}
+
+func separateDestinations(destinations []destination) error {
+	if len(destinations) < 2 {
+		return nil
+	}
+	a, b := destinations[0].dir, destinations[1].dir
+	if sameDirectory(a, b) || sameDirectory(filepath.Join(a, "skills"), filepath.Join(b, "skills")) {
+		return errors.New("Claude and Codex must use separate configuration and skills directories")
+	}
+	return nil
+}
+
+func sameDirectory(a, b string) bool {
+	aInfo, aErr := os.Stat(a)
+	bInfo, bErr := os.Stat(b)
+	return a == b || (aErr == nil && bErr == nil && os.SameFile(aInfo, bInfo))
 }
 
 func cmdUpdate(ctx context.Context, args []string, stdout io.Writer) error {
@@ -179,7 +267,11 @@ func cmdUpdate(ctx context.Context, args []string, stdout io.Writer) error {
 	fs.StringVar(&tag, "version", "", "")
 	fs.BoolVar(&force, "force", false, "")
 	fs.BoolVar(&dryRun, "dry-run", false, "")
-	if err := parse(fs, &g, args); err != nil {
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	destinations, err := g.destinations(fs)
+	if err != nil {
 		return err
 	}
 
@@ -188,21 +280,11 @@ func cmdUpdate(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	m, err := install.LoadManifest(g.claudeDir)
-	if err != nil {
-		return err
-	}
 	bundle, err := c.DownloadVerified(ctx, rel, install.BundleName, maxBundleSize)
 	if err != nil {
 		return err
 	}
-
-	if err := os.MkdirAll(g.claudeDir, 0o700); err != nil {
-		return err
-	}
-	// The staging directory is in the Claude directory, so that a rename
-	// moves each item on the same filesystem.
-	staged, err := os.MkdirTemp(g.claudeDir, ".ai-skills-tmp-")
+	staged, err := os.MkdirTemp("", "ai-skills-")
 	if err != nil {
 		return err
 	}
@@ -211,47 +293,66 @@ func cmdUpdate(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	plan, err := install.NewPlan(g.claudeDir, staged, rel.Tag, m)
-	if err != nil {
-		return err
+	type update struct {
+		dir  string
+		plan *install.Plan
 	}
-	pending := plan.Pending()
-	if len(pending) == 0 && m.Version == rel.Tag {
-		fmt.Fprintf(stdout, "ai-skills %s is up to date in %s.\n", rel.Tag, g.claudeDir)
-		return nil
-	}
+	var updates []update
+	conflicts := 0
+	for _, dest := range destinations {
+		m, err := install.LoadManifest(dest.dir)
+		if err != nil {
+			return err
+		}
+		plan, err := install.NewPlan(dest.dir, staged, rel.Tag, m, dest.name == "claude")
+		if err != nil {
+			return fmt.Errorf("%s: %w", dest.name, err)
+		}
+		pending := plan.Pending()
+		if len(pending) == 0 && m.Version == rel.Tag {
+			fmt.Fprintf(stdout, "ai-skills %s is up to date in %s (%s).\n", rel.Tag, dest.dir, dest.name)
+			continue
+		}
+		updates = append(updates, update{dest.dir, plan})
+		conflicts += len(plan.Conflicts())
 
-	from := m.Version
-	if from == "" {
-		from = "none"
-	}
-	fmt.Fprintf(stdout, "ai-skills %s -> %s in %s\n", from, rel.Tag, g.claudeDir)
-	for _, ch := range pending {
-		if ch.Conflict != "" {
-			fmt.Fprintf(stdout, "  %-8s %s (%s)\n", ch.Action, ch.Item, ch.Conflict)
-		} else {
-			fmt.Fprintf(stdout, "  %-8s %s\n", ch.Action, ch.Item)
+		from := m.Version
+		if from == "" {
+			from = "none"
+		}
+		fmt.Fprintf(stdout, "ai-skills %s -> %s in %s (%s)\n", from, rel.Tag, dest.dir, dest.name)
+		for _, ch := range pending {
+			if ch.Conflict != "" {
+				fmt.Fprintf(stdout, "  %-8s %s (%s)\n", ch.Action, ch.Item, ch.Conflict)
+			} else {
+				fmt.Fprintf(stdout, "  %-8s %s\n", ch.Action, ch.Item)
+			}
 		}
 	}
 
-	conflicts := plan.Conflicts()
 	if dryRun {
-		fmt.Fprintln(stdout, "Dry run. No file changed.")
+		fmt.Fprintln(stdout, "Dry run. No installation files changed.")
 		return nil
 	}
-	if len(conflicts) > 0 && !force {
-		return fmt.Errorf("%d items have local changes, and no file changed. "+
-			"To move the local versions to %s and install the release, run the command again with --force",
-			len(conflicts), filepath.Join(g.claudeDir, install.BackupDirName))
+	if conflicts > 0 && !force {
+		return fmt.Errorf("%d items have local changes. No installation files changed. "+
+			"Run again with --force to back up the local versions and install the release", conflicts)
 	}
-	backup, err := plan.Apply(g.claudeDir, force, time.Now())
-	if backup != "" {
-		fmt.Fprintf(stdout, "The local versions are in %s.\n", backup)
+	now := time.Now()
+	for _, update := range updates {
+		// Creating the first root can make a previously dangling alias resolve.
+		if err := separateDestinations(destinations); err != nil {
+			return err
+		}
+		backup, err := update.plan.Apply(update.dir, force, now)
+		if backup != "" {
+			fmt.Fprintf(stdout, "The local versions are in %s.\n", backup)
+		}
+		if err != nil {
+			return fmt.Errorf("update %s: %w", update.dir, err)
+		}
+		fmt.Fprintf(stdout, "Installed ai-skills %s. Destination: %s\n", rel.Tag, update.dir)
 	}
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "Installed ai-skills %s.\n", rel.Tag)
 	return nil
 }
 
@@ -260,30 +361,37 @@ func cmdStatus(ctx context.Context, args []string, stdout io.Writer) error {
 	var offline bool
 	fs := newFlagSet("status", &g)
 	fs.BoolVar(&offline, "offline", false, "")
-	if err := parse(fs, &g, args); err != nil {
+	if err := parse(fs, args); err != nil {
 		return err
 	}
-
-	m, err := install.LoadManifest(g.claudeDir)
+	destinations, err := g.destinations(fs)
 	if err != nil {
 		return err
 	}
-	if m.Version == "" {
-		fmt.Fprintf(stdout, "Installed: none in %s\n", g.claudeDir)
-	} else {
-		fmt.Fprintf(stdout, "Installed: %s in %s, updated %s\n", m.Version, g.claudeDir, m.Updated.Format(time.RFC3339))
-	}
-	items := make([]string, 0, len(m.Items))
-	for item := range m.Items {
-		items = append(items, item)
-	}
-	sort.Strings(items)
-	for _, item := range items {
-		state, err := install.State(g.claudeDir, item, m.Items[item])
+	var versions []string
+	for _, dest := range destinations {
+		m, err := install.LoadManifest(dest.dir)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "  %-8s %s\n", state, item)
+		versions = append(versions, m.Version)
+		if m.Version == "" {
+			fmt.Fprintf(stdout, "Installed: none in %s (%s)\n", dest.dir, dest.name)
+		} else {
+			fmt.Fprintf(stdout, "Installed: %s in %s (%s), updated %s\n", m.Version, dest.dir, dest.name, m.Updated.Format(time.RFC3339))
+		}
+		items := make([]string, 0, len(m.Items))
+		for item := range m.Items {
+			items = append(items, item)
+		}
+		sort.Strings(items)
+		for _, item := range items {
+			state, err := install.State(dest.dir, item, m.Items[item])
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "  %-8s %s\n", state, item)
+		}
 	}
 
 	if offline {
@@ -294,8 +402,11 @@ func cmdStatus(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "Latest release: %s\n", rel.Tag)
-	if rel.Tag != m.Version {
-		fmt.Fprintln(stdout, "To install it, run: ai-skillsctl update")
+	for _, version := range versions {
+		if rel.Tag != version {
+			fmt.Fprintln(stdout, "Use the update command with the same destination options to install it.")
+			break
+		}
 	}
 	return nil
 }
@@ -307,7 +418,7 @@ func cmdSelfUpdate(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := newFlagSet("self-update", &g)
 	fs.StringVar(&tag, "version", "", "")
 	fs.BoolVar(&force, "force", false, "")
-	if err := parse(fs, &g, args); err != nil {
+	if err := parse(fs, args); err != nil {
 		return err
 	}
 

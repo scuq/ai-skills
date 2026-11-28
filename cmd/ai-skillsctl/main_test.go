@@ -175,6 +175,7 @@ func TestUsage(t *testing.T) {
 		{[]string{"frobnicate"}, exitUsage},
 		{[]string{"update", "extra"}, exitUsage},
 		{[]string{"update", "--bogus"}, exitUsage},
+		{[]string{"update", "--target", "unknown"}, exitUsage},
 		{[]string{"version"}, exitOK},
 		{[]string{"--help"}, exitOK},
 		{[]string{"status", "-h"}, exitOK},
@@ -203,5 +204,110 @@ func TestReplaceExecutable(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
 		t.Errorf("directory has %d entries, want 1", len(entries))
+	}
+}
+
+func TestUpdateBothDestinations(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	claude := filepath.Join(home, ".claude")
+	codex := filepath.Join(home, ".agents")
+	skill := filepath.Join("skills", "alpha", "SKILL.md")
+	agent := filepath.Join("agents", "alpha.md")
+	v1 := fakeGitHub(t, "v1.0.0", map[string]string{
+		"skills/alpha/SKILL.md": "skill 1",
+		"skills/alpha/ref.md":   "reference",
+		"agents/alpha.md":       "agent 1",
+	}, false)
+	invoke := func(cmd, url string, args ...string) (string, int) {
+		t.Helper()
+		flags := []string{cmd, "--repo", "o/r", "--api-url", url}
+		code, out, errOut := runCmd(t, append(flags, args...)...)
+		return out + errOut, code
+	}
+	assertMissing := func(path string) {
+		t.Helper()
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s exists or could not be checked: %v", path, err)
+		}
+	}
+	if out, code := invoke("update", v1.URL, "--dry-run"); code != 0 ||
+		!strings.Contains(out, "(claude)") || !strings.Contains(out, "(codex)") {
+		t.Fatalf("dry run exit %d: %s", code, out)
+	}
+	assertMissing(claude)
+	assertMissing(codex)
+
+	if out, code := invoke("update", v1.URL); code != 0 {
+		t.Fatalf("first update exit %d: %s", code, out)
+	}
+	for _, dir := range []string{claude, codex} {
+		if got := readFile(t, filepath.Join(dir, skill)); got != "skill 1" {
+			t.Errorf("skill in %s = %q", dir, got)
+		}
+		if got := readFile(t, filepath.Join(dir, "skills", "alpha", "ref.md")); got != "reference" {
+			t.Errorf("reference in %s = %q", dir, got)
+		}
+	}
+	if got := readFile(t, filepath.Join(claude, agent)); got != "agent 1" {
+		t.Errorf("Claude agent = %q", got)
+	}
+	assertMissing(filepath.Join(codex, "agents"))
+	m, err := install.LoadManifest(codex)
+	if err != nil || m.Version != "v1.0.0" || len(m.Items) != 1 || m.Items["skills/alpha"] == "" {
+		t.Fatalf("Codex manifest = %+v, %v", m, err)
+	}
+
+	v2 := fakeGitHub(t, "v2.0.0", map[string]string{
+		"skills/alpha/SKILL.md": "skill 2",
+		"agents/alpha.md":       "agent 2",
+	}, false)
+	if err := os.WriteFile(filepath.Join(codex, skill), []byte("local Codex skill"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := invoke("update", v2.URL); code != exitError || !strings.Contains(out, "--force") {
+		t.Fatalf("conflicting update exit %d: %s", code, out)
+	}
+	if got := readFile(t, filepath.Join(claude, skill)); got != "skill 1" {
+		t.Fatalf("Claude changed despite Codex conflict: %q", got)
+	}
+	if out, code := invoke("status", v2.URL, "--offline"); code != 0 ||
+		strings.Count(out, "Installed: v1.0.0") != 2 || !strings.Contains(out, "modified skills/alpha") ||
+		strings.Contains(out, "Latest release") {
+		t.Fatalf("offline status exit %d: %s", code, out)
+	}
+	if out, code := invoke("update", v2.URL, "--force"); code != 0 {
+		t.Fatalf("forced update exit %d: %s", code, out)
+	}
+	for _, dir := range []string{claude, codex} {
+		if got := readFile(t, filepath.Join(dir, skill)); got != "skill 2" {
+			t.Errorf("updated skill in %s = %q", dir, got)
+		}
+	}
+	backups, err := filepath.Glob(filepath.Join(codex, install.BackupDirName, "*", skill))
+	if err != nil || len(backups) != 1 || readFile(t, backups[0]) != "local Codex skill" {
+		t.Fatalf("Codex backups = %v, %v", backups, err)
+	}
+}
+
+func TestSelectCodexDestination(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	srv := fakeGitHub(t, "v1.0.0", map[string]string{"skills/alpha/SKILL.md": "skill"}, false)
+	project := filepath.Join(home, "project", ".agents")
+	code, out, errOut := runCmd(t, "update", "--codex-dir", project, "--repo", "o/r", "--api-url", srv.URL)
+	if code != 0 || readFile(t, filepath.Join(project, "skills", "alpha", "SKILL.md")) != "skill" {
+		t.Fatalf("Codex update exit %d: %s%s", code, out, errOut)
+	}
+	for _, name := range []string{".claude", ".agents"} {
+		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Errorf("unexpected default destination %s: %v", name, err)
+		}
+	}
+	code, _, errOut = runCmd(t, "status", "--offline", "--claude-dir", project, "--codex-dir", project)
+	if code != exitUsage || !strings.Contains(errOut, "separate") {
+		t.Errorf("shared destination exit %d: %s", code, errOut)
 	}
 }

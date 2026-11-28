@@ -6,6 +6,17 @@ This project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-28
+
+### Added
+
+- scuq-hmi-semantics: Add a web interface design workflow with examples for an overview, an operations queue, and a bulk change.
+- ai-skillsctl: Install and update shared skills for Claude Code and Codex. Report status and keep backups for each destination.
+
+### Changed
+
+- scuq-hmi-semantics: Reuse existing state mappings and scale reviews to criticality and the scope of the change.
+
 ## [0.8.1] - 2026-10-30
 
 ### Changed

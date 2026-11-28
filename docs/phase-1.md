@@ -21,6 +21,8 @@ GitHub releases distribute the skills and agents, and `ai-skillsctl update` inst
 | scuq-hmi-semantics data-workspace rules | Adds rules for severity, view truth, bulk changes, and adaptive layout. | done |
 | scuq-hmi-semantics action summary line | Keeps a button to one short verb, and shows the effect beside the button. | done |
 | scuq-hmi-semantics filter and modal rules | Gives the rules for client and server filters, and for modal dialogs. | done |
+| scuq-hmi-semantics web design | Gives the layout workflow and examples for operator web interfaces. | done |
+| Codex skill installation | Installs and updates shared skills in `~/.agents/skills`. | done |
 | scuq-hmi-semantics micro-parts | Gives small HTML and CSS parts that hold the semantics, with registry tokens only. | done |
 | scuq-go-spa-stack skill | Gives the rules and a suggested stack for a single-page application with a Go server, WebSocket push, and no database, PostgreSQL 18, or MongoDB 8. | done |
 | scuq-go-spa-stack agent | Plans, writes, extends, and reviews such applications with the scuq-go-spa-stack skill. | done |
@@ -51,7 +53,7 @@ GitHub releases distribute the skills and agents to each computer.
 
 1. A push of a version tag starts the release workflow.
 2. The workflow publishes the `ai-skillsctl` binaries, `ai-skills-bundle.tar.gz`, and `SHA256SUMS`.
-3. On each computer, `ai-skillsctl update` installs the bundle in `~/.claude/`.
+3. On each computer, `ai-skillsctl update` installs the skills in `~/.claude/skills/` and `~/.agents/skills/`. It installs Claude agents in `~/.claude/agents/`.
 
 chezmoi no longer distributes `~/.claude/skills/` and `~/.claude/agents/`.
 The chezmoi file `.chezmoiignore` excludes them.

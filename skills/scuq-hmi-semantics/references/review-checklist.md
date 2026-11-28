@@ -1,11 +1,12 @@
 # Review Checklist
 
-Mark each item pass, fail, or not applicable.
+For C1, mark each item pass, fail, or not applicable.
+For C2 and C3, use the items that apply to the change.
 An item marked (C1) is mandatory only for class C1.
 
 ## Registry
 
-- [ ] R1 All states, alert levels, icons, and labels come from the registry.
+- [ ] R1 All states, alert levels, icons, and labels come from the shared state mapping.
 - [ ] R2 The component code has no raw color and no ad hoc icon for a semantic purpose.
 - [ ] R3 No synonyms exist. Each term maps to exactly one state.
 - [ ] R4 (C1) The registry lists each deviation, with the reason and the approver.
@@ -29,7 +30,7 @@ An item marked (C1) is mandatory only for class C1.
 
 ## Layout and navigation
 
-- [ ] L1 Information that needs operator action is visible without navigation, scrolling, or hovering.
+- [ ] L1 (C1 and C2) Information that needs operator action is visible without navigation, scrolling, or hovering.
 - [ ] L2 The alert area has the same position in every view.
 - [ ] L3 Each alert links directly to the affected object.
 - [ ] L4 The same element types sit in the same positions across views.
@@ -37,6 +38,12 @@ An item marked (C1) is mandatory only for class C1.
 - [ ] L6 Density changes only the spacing and the secondary fields. Each layout keeps the state coding and the required fields.
 - [ ] L7 No drawer, dialog, or action bar covers the alert area or the focused element. Each panel shows its own data age.
 - [ ] L8 Each control works with touch and with a keyboard. Each drag action has a method without a drag.
+
+## Web layout
+
+- [ ] W1 The first viewport gives the evidence and controls needed for the main task.
+- [ ] W2 Headings, spacing, and alignment distinguish the main task from secondary detail.
+- [ ] W3 At a narrow width, the operator can still find the affected record and complete the main task.
 
 ## View truth
 

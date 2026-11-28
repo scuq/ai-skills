@@ -1,5 +1,5 @@
 // Package install installs the skills and agents of an ai-skills bundle in
-// a Claude configuration directory, and records them in a manifest.
+// an agent configuration directory, and records them in a manifest.
 package install
 
 import (
@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-// ManifestName is the file name of the manifest in the Claude configuration
+// ManifestName is the file name of the manifest in the agent configuration
 // directory.
 const ManifestName = ".ai-skills.json"
 
-// BackupDirName is the directory in the Claude configuration directory that
+// BackupDirName is the directory in the agent configuration directory that
 // holds the local versions that a forced update replaced.
 const BackupDirName = ".ai-skills-backup"
 
@@ -32,11 +32,11 @@ type Manifest struct {
 	Items map[string]string `json:"items"`
 }
 
-// LoadManifest reads the manifest in claudeDir.
+// LoadManifest reads the manifest in dir.
 // If the manifest does not exist, LoadManifest returns an empty manifest.
-func LoadManifest(claudeDir string) (Manifest, error) {
+func LoadManifest(dir string) (Manifest, error) {
 	m := Manifest{Items: map[string]string{}}
-	path := filepath.Join(claudeDir, ManifestName)
+	path := filepath.Join(dir, ManifestName)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
@@ -58,14 +58,14 @@ func LoadManifest(claudeDir string) (Manifest, error) {
 	return m, nil
 }
 
-// Save writes m to claudeDir. It writes a temporary file and then renames it,
+// Save writes m to dir. It writes a temporary file and then renames it,
 // so that a failure does not leave a partial manifest.
-func (m Manifest) Save(claudeDir string) error {
+func (m Manifest) Save(dir string) error {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(claudeDir, ManifestName+".tmp-")
+	f, err := os.CreateTemp(dir, ManifestName+".tmp-")
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func (m Manifest) Save(claudeDir string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(claudeDir, ManifestName))
+	return os.Rename(f.Name(), filepath.Join(dir, ManifestName))
 }
 
 // An Action is the change that a plan makes to one item.
@@ -87,7 +87,7 @@ type Action string
 const (
 	// Unchanged: the installed item is the same as the item in the release.
 	Unchanged Action = "unchanged"
-	// Install: the item does not exist in the Claude directory.
+	// Install: the item does not exist in the destination.
 	Install Action = "install"
 	// Update: ai-skillsctl installed the item, and the release has a different version.
 	Update Action = "update"
@@ -120,8 +120,9 @@ type Plan struct {
 }
 
 // NewPlan compares the items in staged, the directory of the extracted
-// bundle of the release version, with the items in claudeDir and m.
-func NewPlan(claudeDir, staged, version string, m Manifest) (*Plan, error) {
+// bundle of the release version, with the items in dir and m.
+// When includeAgents is false, the plan covers skills only.
+func NewPlan(dir, staged, version string, m Manifest, includeAgents bool) (*Plan, error) {
 	items, err := Items(staged)
 	if err != nil {
 		return nil, err
@@ -129,12 +130,15 @@ func NewPlan(claudeDir, staged, version string, m Manifest) (*Plan, error) {
 	p := &Plan{Version: version, staged: staged, hashes: map[string]string{}}
 
 	for _, item := range items {
+		if !includeAgents && filepath.Dir(item) == "agents" {
+			continue
+		}
 		newHash, err := Hash(filepath.Join(staged, filepath.FromSlash(item)))
 		if err != nil {
 			return nil, err
 		}
 		p.hashes[item] = newHash
-		current, err := hashIfExists(filepath.Join(claudeDir, filepath.FromSlash(item)))
+		current, err := hashIfExists(filepath.Join(dir, filepath.FromSlash(item)))
 		if err != nil {
 			return nil, err
 		}
@@ -159,10 +163,13 @@ func NewPlan(claudeDir, staged, version string, m Manifest) (*Plan, error) {
 	}
 
 	for item, recorded := range m.Items {
+		if !includeAgents && filepath.Dir(item) == "agents" {
+			return nil, fmt.Errorf("the skills-only manifest contains agent %q", item)
+		}
 		if _, ok := p.hashes[item]; ok {
 			continue
 		}
-		current, err := hashIfExists(filepath.Join(claudeDir, filepath.FromSlash(item)))
+		current, err := hashIfExists(filepath.Join(dir, filepath.FromSlash(item)))
 		if err != nil {
 			return nil, err
 		}
@@ -202,24 +209,45 @@ func (p *Plan) Conflicts() []Change {
 	return out
 }
 
-// Apply makes the changes of p in claudeDir and writes the new manifest.
+// Apply makes the changes of p in dir and writes the new manifest.
 // It returns the backup directory, or an empty string if it made no backup.
 //
 // If p has conflicts and force is false, Apply changes nothing and returns
 // an error. If force is true, Apply first moves each item with a conflict to
 // a new directory in [BackupDirName].
-func (p *Plan) Apply(claudeDir string, force bool, now time.Time) (string, error) {
+func (p *Plan) Apply(dir string, force bool, now time.Time) (string, error) {
 	conflicts := p.Conflicts()
 	if len(conflicts) > 0 && !force {
 		return "", fmt.Errorf("%d items have local changes", len(conflicts))
 	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	// Copy the bundle before changing installed files. Replacements can then
+	// use a rename on the destination filesystem.
+	staged, err := os.MkdirTemp(dir, ".ai-skills-tmp-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(staged)
+	if err := os.CopyFS(staged, os.DirFS(p.staged)); err != nil {
+		return "", err
+	}
+
 	backup := ""
 	if len(conflicts) > 0 {
-		backup = filepath.Join(claudeDir, BackupDirName, now.UTC().Format("20060102T150405Z"))
+		parent := filepath.Join(dir, BackupDirName)
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return "", err
+		}
+		backup, err = os.MkdirTemp(parent, now.UTC().Format("20060102T150405Z")+"-")
+		if err != nil {
+			return "", err
+		}
 	}
 
 	for _, c := range p.Changes {
-		target := filepath.Join(claudeDir, filepath.FromSlash(c.Item))
+		target := filepath.Join(dir, filepath.FromSlash(c.Item))
 		if c.Conflict != "" {
 			dst := filepath.Join(backup, filepath.FromSlash(c.Item))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
@@ -231,7 +259,7 @@ func (p *Plan) Apply(claudeDir string, force bool, now time.Time) (string, error
 		}
 		switch c.Action {
 		case Install, Update, Replace:
-			if err := replace(filepath.Join(p.staged, filepath.FromSlash(c.Item)), target); err != nil {
+			if err := replace(filepath.Join(staged, filepath.FromSlash(c.Item)), target); err != nil {
 				return backup, fmt.Errorf("install %s: %w", c.Item, err)
 			}
 		case Remove:
@@ -242,7 +270,7 @@ func (p *Plan) Apply(claudeDir string, force bool, now time.Time) (string, error
 	}
 
 	m := Manifest{Version: p.Version, Updated: now.UTC(), Items: p.hashes}
-	return backup, m.Save(claudeDir)
+	return backup, m.Save(dir)
 }
 
 // replace moves src to dst. It removes an existing dst only after src is in
@@ -276,8 +304,8 @@ func replace(src, dst string) error {
 // State returns the state of the installed item: "ok" if its hash is
 // recorded, "modified" if it is different, and "missing" if it does not
 // exist.
-func State(claudeDir, item, recorded string) (string, error) {
-	current, err := hashIfExists(filepath.Join(claudeDir, filepath.FromSlash(item)))
+func State(dir, item, recorded string) (string, error) {
+	current, err := hashIfExists(filepath.Join(dir, filepath.FromSlash(item)))
 	switch {
 	case err != nil:
 		return "", err
