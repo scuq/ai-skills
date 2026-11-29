@@ -177,24 +177,28 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public requestId?: string,
+    public body?: unknown,
   ) {
     super(message);
   }
 }
 
-async function call<T>(method: string, path: string, schema: v.GenericSchema<T>, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, schema: v.GenericSchema<T>, body?: unknown, keepalive = false): Promise<T> {
   const res = await fetch(path, {
     method,
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
+    keepalive,
   });
   if (res.status === 401) {
     window.dispatchEvent(new Event("app:unauthorized"));
   }
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, err.error ?? res.statusText, res.headers.get("X-Request-Id") ?? undefined);
+    const err: unknown = await res.json().catch(() => undefined);
+    const parsed = v.safeParse(v.object({ error: v.string() }), err);
+    const message = parsed.success ? parsed.output.error : res.statusText;
+    throw new ApiError(res.status, message, res.headers.get("X-Request-Id") ?? undefined, err);
   }
   if (res.status === 204) return undefined as T;
   return v.parse(schema, await res.json());
@@ -247,7 +251,9 @@ export const SettingsSchema = v.object({
 });
 export type Settings = v.InferOutput<typeof SettingsSchema>;
 
-const DocSchema = v.object({ version: v.number(), settings: v.unknown() });
+const DocSchema = v.object({ version: v.number(), settings: SettingsSchema });
+
+type SettingsDoc = v.InferOutput<typeof DocSchema>;
 
 class SettingsStore {
   value = $state<Settings>(v.parse(SettingsSchema, {}));
@@ -255,53 +261,104 @@ class SettingsStore {
   saving = $state(false);
   error = $state<string | undefined>();
   loaded = $state(false);
+  conflict = $state<SettingsDoc | undefined>();
+  #revision = 0;
+  #savedRevision = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #loading: Promise<void> | undefined;
 
   async load(): Promise<void> {
-    const doc = await api.getSettings();
-    this.#apply(doc.version, doc.settings);
-    this.loaded = true;
     socket.subscribe("me.settings", (e) => {
+      if (e.type === "resync") {
+        void this.#refresh().catch(() => { this.error = "Could not load settings."; });
+      }
       if (e.type !== "delta" || e.data.op !== "upsert") return;
       const parsed = v.safeParse(DocSchema, e.data.row);
-      if (parsed.success && parsed.output.version > this.version) this.#apply(parsed.output.version, parsed.output.settings);
+      if (parsed.success) this.#receive(parsed.output);
     });
-    window.addEventListener("pagehide", () => void this.flush(true));
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") void this.flush(true);
+    });
+    await this.#refresh();
   }
 
-  // #apply parses the object with defaults. An unknown shape from an old
-  // version falls back to the defaults instead of a broken view.
-  #apply(version: number, raw: unknown): void {
-    const parsed = v.safeParse(SettingsSchema, raw);
-    this.value = parsed.success ? parsed.output : v.parse(SettingsSchema, {});
-    this.version = version;
+  #refresh(): Promise<void> {
+    this.#loading ??= (async () => {
+      const doc = await api.getSettings();
+      this.#receive(doc);
+      this.loaded = true;
+      socket.resume("me.settings", doc.epoch, doc.seq);
+    })().finally(() => { this.#loading = undefined; });
+    return this.#loading;
   }
 
-  // update changes one part, and schedules the write one second later.
+  #receive(doc: SettingsDoc): void {
+    if (this.loaded && doc.version <= this.version) return;
+    if (this.saving || this.#revision !== this.#savedRevision) {
+      if (!this.conflict || doc.version > this.conflict.version) this.conflict = doc;
+      return;
+    }
+    this.value = doc.settings;
+    this.version = doc.version;
+  }
+
   update(fn: (s: Settings) => void): void {
     fn(this.value);
+    this.#revision += 1;
+    this.#schedule();
+  }
+
+  #schedule(): void {
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => void this.flush(), 1000);
   }
 
+  // Call after the user reviews the conflict. Keep local edits or use the server copy.
+  resolveConflict(keepDraft: boolean): void {
+    const doc = this.conflict;
+    if (!doc || this.saving) return;
+    this.version = doc.version;
+    this.conflict = undefined;
+    this.error = undefined;
+    if (keepDraft) {
+      void this.flush();
+    } else {
+      this.value = doc.settings;
+      this.#savedRevision = this.#revision;
+    }
+  }
+
+  #clearSavedConflict(version: number): void {
+    if (this.conflict && this.conflict.version <= version) this.conflict = undefined;
+  }
+
   async flush(keepalive = false): Promise<void> {
     clearTimeout(this.#timer);
-    if (!this.loaded) return;
+    if (!this.loaded || this.saving || this.conflict || this.#revision === this.#savedRevision) return;
+    const revision = this.#revision;
     this.saving = true;
     try {
       const doc = await api.putSettings(this.version, $state.snapshot(this.value), keepalive);
       this.version = doc.version;
+      this.#savedRevision = revision;
+      this.#clearSavedConflict(doc.version);
       this.error = undefined;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        const doc = await api.getSettings();
-        this.#apply(doc.version, doc.settings);
-        this.error = "Another device changed the settings. The newer settings are shown.";
+      const current = e instanceof ApiError && e.status === 409
+        ? v.safeParse(DocSchema, e.body)
+        : undefined;
+      if (current?.success) {
+        this.#receive(current.output);
+        this.error = "Settings changed on another device. Review both versions.";
       } else {
-        this.error = "The settings were not saved.";
+        this.error = "Could not save settings.";
       }
     } finally {
       this.saving = false;
+      if (this.conflict && this.#revision === this.#savedRevision) {
+        this.resolveConflict(false);
+      }
+      if (this.#revision !== revision && !this.conflict) this.#schedule();
     }
   }
 }
@@ -309,49 +366,63 @@ class SettingsStore {
 export const settings = new SettingsStore();
 ```
 
-- `api.putSettings(version, settings, keepalive)` sends `{version, settings}`.
-  The server stores `version + 1`, and the response carries it.
-- Send `$state.snapshot(this.value)`, not the proxy.
-- A view reads `settings.value.inventory.statusFilter` and calls `settings.update` on a change.
-- The `me.settings` delta from another device wins only when its version is newer.
-- `pagehide` fires on a tab close and on a navigation away.
-  `fetch` with `keepalive: true` lets the request finish after the page is gone.
-- The open view, the dock layout, the filters, and the theme all live here.
-  Nothing of that goes to `localStorage`.
+- `api.getSettings()` validates and returns `{epoch, seq, version, settings}`.
+- `api.putSettings(version, settings, keepalive)` sends `{version, settings}`. The server compares and increments the version in one atomic write. A 409 carries the current document as its JSON body.
+- If the store reports a conflict, show the current server document and the local draft. The user can use the server copy or explicitly retry with the full draft. Saving the full draft replaces all fields.
+- Register the settings store once per app session. Clear its subscription, lifecycle handler, draft, and cursor on sign-out.
+- Save during normal use. The visibility handler attempts a best-effort flush. If the draft exceeds the browser's keepalive quota, rely on the normal save and show the save status.
 
 ## Design tokens
 
 ```css
 /* web/src/app.css */
 :root {
-  --color-bg: #ffffff;
-  --color-surface: #f6f7f9;
-  --color-text: #1b1f24;
-  --color-muted: #5b6470;
-  --color-border: #d5dae1;
-  --color-accent: #2457d6;
-  --color-focus: #2457d6;
+  color-scheme: light;
+  --color-bg: #f4f5fb;
+  --color-surface: #ffffff;
+  --color-text: #21233a;
+  --color-muted: #545a73;
+  --color-border: #d4d8e8;
+  --color-accent: #4939b4;
+  --color-on-accent: #ffffff;
+  --color-focus: #4939b4;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
-  --font-size-1: 12px;
-  --font-size-2: 13px;
-  --font-size-3: 15px;
+  --font-size-1: 0.75rem;
+  --font-size-2: 0.8125rem;
+  --font-size-3: 0.9375rem;
   --row-height: 28px;
-  --radius: 4px;
-  color-scheme: light dark;
+  --radius: 0.5rem;
+  --shadow-panel: 0 1px 2px #21233a12, 0 8px 24px #21233a0d;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #151624;
+  --color-surface: #202235;
+  --color-text: #eeeff8;
+  --color-muted: #b5bad3;
+  --color-border: #3e435c;
+  --color-accent: #b9adff;
+  --color-on-accent: #21164e;
+  --color-focus: #b9adff;
+  --shadow-panel: 0 1px 2px #0004, 0 8px 24px #0003;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: #15181d;
-    --color-surface: #1d2127;
-    --color-text: #e6e9ee;
-    --color-muted: #9aa4b1;
-    --color-border: #313843;
-    --color-accent: #6b9bff;
-    --color-focus: #6b9bff;
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-bg: #151624;
+    --color-surface: #202235;
+    --color-text: #eeeff8;
+    --color-muted: #b5bad3;
+    --color-border: #3e435c;
+    --color-accent: #b9adff;
+    --color-on-accent: #21164e;
+    --color-focus: #b9adff;
+    --shadow-panel: 0 1px 2px #0004, 0 8px 24px #0003;
   }
 }
 

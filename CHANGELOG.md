@@ -6,6 +6,18 @@ This project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-29
+
+### Fixed
+
+- The `scuq-go-spa-stack` outbox example reads PostgreSQL changes in commit order. The WebSocket example limits replay to the send queue and requests a new snapshot after a restart.
+- The settings example saves one draft at a time and keeps local edits during a conflict.
+- The stack guidance reflects stable JSON v2 in Go 1.27 and stores OIDC flow data in the server-side session.
+
+### Changed
+
+- The client reference gives an indigo palette with light and dark themes and visible focus styles.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added

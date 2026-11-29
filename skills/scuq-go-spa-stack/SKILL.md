@@ -1,13 +1,10 @@
 ---
 name: scuq-go-spa-stack
 description: >
-  The technology stack and the rules for a single-page web application
-  with a Go server as one static binary, and no database, PostgreSQL 18,
-  or MongoDB 8. Load when you plan, write, extend, or review such an
-  application: the Go server, WebSocket push, database change
-  notifications, the Svelte client, modal dialogs, per-user settings,
-  authentication, security headers, the workstation layout with a
-  docking grid, and tests.
+  Plan, build, extend, or review a single-page application shipped as
+  one Go binary. Covers WebSocket push, authentication, per-user
+  settings, and the Svelte client for file-backed, PostgreSQL 18, and
+  MongoDB 8 applications.
 ---
 
 # scuq-go-spa-stack
@@ -59,15 +56,15 @@ An application uses one of three variants.
 
 - Always use the latest stable Go version, 1.27 or later.
   Set the `go` directive in `go.mod` to it, and raise it with each Go release.
-  Go gives fixes to the two most recent minor versions only.
+  Go supports a release until it has two newer releases.
 - Keep the `net/http` server at its defaults.
   Set only the timeouts, the body limits, and the WebSocket limits of sections 4 and 5, and change another default only with a measurement.
 - Use the standard library when it does the job.
 - Do not add an ORM or a web framework.
 - Do not add a dependency that needs cgo.
   Build with `CGO_ENABLED=0`, `-trimpath`, and `-ldflags "-s -w -X main.version=VERSION"`.
-- Do not use `encoding/json/v2` in a release build.
-  It is still an experiment behind `GOEXPERIMENT=jsonv2`.
+- Go 1.27 includes stable `encoding/json/v2`.
+  Preserve the JSON behavior of existing APIs when you change encoders or decoders.
 - Section 4 and `reference/server.md` give the layout and the code.
 
 ## 3. The client stack
@@ -144,7 +141,7 @@ migrations/              SQL files for goose
 - Write middleware as `func(http.Handler) http.Handler`.
 - Chain the middleware in this order: recover, request id, log, security headers, rate limit, session, cross-origin protection, handler.
 - Serve `index.html` through a template, so that each response gets a fresh CSP nonce.
-- In development, serve the client from `web/dist` on disk, or proxy to the Vite dev server.
+- In development, serve the client from `internal/web/dist` on disk, or proxy to the Vite dev server.
 - Read the config from flags with environment variable defaults.
   Do not read a config file.
 - Stop with `signal.NotifyContext` and `Server.Shutdown`.
@@ -170,15 +167,16 @@ The client never polls.
   A transaction-mode pooler such as PgBouncer breaks `LISTEN`.
 - Coalesce notifications.
   A burst of changes becomes one read of the changed rows.
-- If a client must not miss a change, add an outbox table with a `bigserial` sequence.
-  `NOTIFY` is the wake-up, and the outbox is the truth.
+- For PostgreSQL recovery after a listener disconnect, use a transactional outbox.
+  Advance its cursor in commit order. Use `NOTIFY` to wake the relay.
 - Persist the MongoDB resume token after you processed the event, not before.
 - Every message is a JSON envelope with the fields `v`, `type`, `topic`, `seq`, and `data`.
-- A list endpoint answers `{seq, data}`.
+- A list endpoint answers `{epoch, seq, data}`.
   The handler reads `seq` from the hub before it reads the rows, so that no change between the two reads gets lost.
-  The client sets `since` to that `seq` before it subscribes.
-- The client subscribes to topics, and sends its last `seq` as `since`.
-  The server answers with a snapshot and then deltas, or with `resync` when `since` is too old.
+  The client installs the snapshot before it subscribes with its epoch and sequence.
+- The hub queues replay and registers the subscriber under one lock.
+  If the cursor is missing, expired, or from another hub lifetime, the hub sends `resync`.
+  The client requests and installs a new snapshot before it subscribes again.
 - The client applies a delta by id.
   A delta that arrives twice changes nothing.
 - The hub never blocks on a slow client.
@@ -204,7 +202,7 @@ The application supports local login, OIDC, or both.
 - Offer passkeys as the second local method.
   Store the credential id, the public key, the sign count, and the backup flags.
 - For OIDC, use the authorization code flow with PKCE.
-  Keep the `state` and the `nonce` in a short-lived cookie.
+  Keep the state, nonce, and PKCE verifier in the server-side session with a short expiry.
 - Authenticate the WebSocket at the upgrade with the session cookie.
   Do not put a token in the URL.
 - Rate limit the login routes by client address and, with a looser limit, by username.
@@ -263,7 +261,7 @@ A user gets the same filters, columns, and layout on every device.
 - Check the object against a valibot schema on the client, and against a Go struct on the server.
   Drop unknown keys.
 - Debounce the writes on the client by one second.
-  Write at once before the page unloads.
+  Allow one write in flight and retain edits made during that write. On page hide, attempt a best-effort flush.
 - Push a settings change to the other tabs and devices of the user over the WebSocket topic `me.settings`.
 - Name the fields after the view, for example `inventory.filters`, `inventory.columns`, `dock.layout`, and `theme`.
 - Keep the dock layout JSON under a `layout_version`, and offer a reset layout command.

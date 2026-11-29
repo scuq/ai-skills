@@ -13,9 +13,8 @@ Every message in both directions is one JSON object.
 
 ```ts
 export type Envelope =
-  | { v: 1; type: "subscribe"; topic: string; since?: number }
+  | { v: 1; type: "subscribe"; topic: string; since?: number; epoch?: string }
   | { v: 1; type: "unsubscribe"; topic: string }
-  | { v: 1; type: "snapshot"; topic: string; seq: number; data: unknown[] }
   | { v: 1; type: "delta"; topic: string; seq: number; data: Delta }
   | { v: 1; type: "resync"; topic: string }
   | { v: 1; type: "error"; code: string; message: string };
@@ -35,6 +34,7 @@ type Envelope struct {
 	Type  string          `json:"type"`
 	Topic string          `json:"topic,omitempty"`
 	Seq   int64           `json:"seq,omitempty"`
+	Epoch string          `json:"epoch,omitempty"`
 	Since *int64          `json:"since,omitempty"`
 	Data  json.RawMessage `json:"data,omitempty"`
 	Code  string          `json:"code,omitempty"`
@@ -58,29 +58,36 @@ type Envelope struct {
 // the number first, so that a change between the two reads repeats as a delta
 // instead of a gap. The client ignores a repeated delta.
 func (s *Service) ListItems(w http.ResponseWriter, r *http.Request) {
-	seq := s.Hub.Seq("inventory")
+	epoch, seq := s.Hub.Cursor("inventory")
 	items, err := s.Items.List(r.Context())
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "the inventory could not be read")
 		return
 	}
 	WriteJSON(w, http.StatusOK, struct {
-		Seq  int64 `json:"seq"`
+		Epoch string `json:"epoch"`
+		Seq   int64  `json:"seq"`
 		Data any   `json:"data"`
-	}{seq, items})
+	}{epoch, seq, items})
 }
 ```
 
-- The client calls `socket.setSince(topic, seq)` with the snapshot, and then subscribes.
-- A `resync` envelope makes the view call the list endpoint again.
+- The client installs the snapshot, then calls `socket.resume(topic, epoch, seq)`.
+- A `resync` envelope makes the view request and install a new snapshot, then call `resume` again. Keep one snapshot request in flight per topic and ignore responses from a disposed view. For a settings snapshot, use the settings GET endpoint with the same cursor fields.
 
 ## PostgreSQL: trigger and notify
 
 ```sql
 -- migrations/0002_changes.sql
 -- +goose Up
+CREATE TABLE outbox_cursor (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    seq bigint NOT NULL
+);
+INSERT INTO outbox_cursor VALUES (true, 0);
+
 CREATE TABLE outbox (
-    seq        bigserial PRIMARY KEY,
+    seq        bigint PRIMARY KEY,
     topic      text        NOT NULL,
     op         text        NOT NULL CHECK (op IN ('upsert', 'delete')),
     row_id     text        NOT NULL,
@@ -88,11 +95,13 @@ CREATE TABLE outbox (
 );
 CREATE INDEX outbox_topic_seq ON outbox (topic, seq);
 
+-- +goose StatementBegin
 CREATE FUNCTION notify_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
     v_op  text;
     v_id  text;
+    v_seq bigint;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         v_op := 'delete';
@@ -101,11 +110,14 @@ BEGIN
         v_op := 'upsert';
         v_id := NEW.id::text;
     END IF;
-    INSERT INTO outbox (topic, op, row_id) VALUES (TG_ARGV[0], v_op, v_id);
+    UPDATE outbox_cursor SET seq = seq + 1 WHERE singleton
+        RETURNING seq INTO v_seq;
+    INSERT INTO outbox (seq, topic, op, row_id) VALUES (v_seq, TG_ARGV[0], v_op, v_id);
     PERFORM pg_notify('app_changes', TG_ARGV[0]);
     RETURN NULL;
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE TRIGGER items_notify
 AFTER INSERT OR UPDATE OR DELETE ON items
@@ -115,16 +127,16 @@ FOR EACH ROW EXECUTE FUNCTION notify_change('inventory');
 DROP TRIGGER items_notify ON items;
 DROP FUNCTION notify_change();
 DROP TABLE outbox;
+DROP TABLE outbox_cursor;
 ```
 
 - The payload is the topic name only.
   The listener reads the outbox for the rows.
 - PostgreSQL sends the notification at commit.
   A rollback sends nothing.
-- Without an at-least-once requirement, drop the outbox, and send `json_build_object('op', v_op, 'id', v_id)` as the payload.
-  The listener then reads the row by id.
-- Delete outbox rows older than one hour with a periodic `DELETE`.
-  Keep one hour, so that a client that reconnects after a short outage gets the deltas.
+- For best-effort invalidation, a notification can carry only the topic. In that variant, invalidate affected topics on reconnect so clients refresh after a missed notification.
+- The counter row serializes outbox writers until commit. Run `SELECT seq FROM outbox_cursor WHERE singleton FOR UPDATE` at the start of each outbox-writing transaction, before it locks application rows. The shared lock order limits throughput to one writer at a time.
+- Prune only rows at or below the slowest active relay cursor. For time-based retention, detect a missing sequence, invalidate the hub replay history, and make clients take new snapshots.
 
 ## PostgreSQL: the listener
 
@@ -228,30 +240,37 @@ func (r *Relay) Run(ctx context.Context, wake <-chan struct{}) {
 }
 
 func (r *Relay) drain(ctx context.Context) error {
-	rows, err := r.q.OutboxAfter(ctx, r.lastSeq)
-	if err != nil {
-		return err
-	}
-	for _, o := range rows {
-		var row json.RawMessage
-		if o.Op == "upsert" {
-			row, err = r.q.ItemJSON(ctx, o.RowID)
-			if err != nil {
-				return err
-			}
+	for {
+		rows, err := r.q.OutboxAfter(ctx, r.lastSeq)
+		if err != nil {
+			return err
 		}
-		r.hub.Publish(o.Topic, o.Seq, Delta{Op: o.Op, ID: o.RowID, Row: row})
-		r.lastSeq = o.Seq
+		for _, o := range rows {
+			op := o.Op
+			var row json.RawMessage
+			if op == "upsert" {
+				row, err = r.q.ItemJSON(ctx, o.RowID)
+				if errors.Is(err, pgx.ErrNoRows) {
+					op = "delete"
+				} else if err != nil {
+					return err
+				}
+			}
+			r.hub.Publish(o.Topic, Delta{Op: op, ID: o.RowID, Row: row})
+			r.lastSeq = o.Seq
+		}
+		if len(rows) < 1000 {
+			return nil
+		}
 	}
-	return nil
 }
 ```
 
 - `OutboxAfter` is `SELECT seq, topic, op, row_id FROM outbox WHERE seq > $1 ORDER BY seq LIMIT 1000`.
 - `ItemJSON` is `SELECT to_jsonb(i) FROM items i WHERE id = $1`.
   A row that is gone between the outbox read and the row read becomes a `delete`.
-- At start, set `lastSeq` to `SELECT coalesce(max(seq), 0) FROM outbox`.
-  The hub keeps the last hour of deltas for each topic, so that a `since` in that window replays.
+- At start, set `lastSeq` to `SELECT seq FROM outbox_cursor WHERE singleton`.
+  Start serving snapshots only after the relay establishes its starting cursor. The hub replays from its bounded in-memory history for the current epoch.
 
 ## MongoDB: the watcher
 
@@ -313,7 +332,7 @@ func (w *Watcher) consume(ctx context.Context, cs *mongo.ChangeStream, topic str
 		default:
 			continue
 		}
-		seq := w.hub.Publish(topic, 0, d)
+		seq := w.hub.Publish(topic, d)
 		w.tokens.Store(topic, cs.ResumeToken(), seq)
 	}
 	if err := cs.Err(); err != nil {
@@ -330,15 +349,13 @@ func (w *Watcher) consume(ctx context.Context, cs *mongo.ChangeStream, topic str
   Enable `changeStreamPreAndPostImages` on the collection when the client needs the old values.
 - A change stream needs a replica set.
   Start a one-member replica set with `mongod --replSet rs0` and `rs.initiate()` for a small install.
-- MongoDB has no sequence.
-  The hub assigns `seq` when `Publish` gets `0`.
+- The hub assigns a per-topic sequence independently of the MongoDB resume token.
 
 ## The in-process bus
 
 In the `none` variant, the store calls `hub.Publish` after each change under its mutex.
 There is no listener and no watcher.
-Give the store a `Publisher` interface with one method, `Publish(topic, op, id string, row any)`, so that a test passes a fake.
-The hub implements it and encodes the row.
+Give the store a `Publisher` interface with one method, `Publish(topic string, delta Delta) int64`, so that a test passes a fake.
 
 ## The hub
 
@@ -347,6 +364,7 @@ package realtime
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -355,12 +373,14 @@ import (
 
 type Hub struct {
 	mu      sync.Mutex
+	epoch   string // unique for each hub lifetime
 	topics  map[string]*topic
 	clients map[*Client]struct{}
 }
 
 type topic struct {
 	seq     int64
+	floor   int64 // newest discarded sequence
 	history []message // the last hour, oldest first
 	subs    map[*Client]struct{}
 }
@@ -379,16 +399,13 @@ type Client struct {
 }
 
 // Publish encodes one delta and sends it to every subscriber of the topic.
-// With seq 0, the hub assigns the next sequence number. It returns the
-// sequence number that it used.
-func (h *Hub) Publish(name string, seq int64, d Delta) int64 {
+// It returns the sequence number that it used.
+func (h *Hub) Publish(name string, d Delta) int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.topic(name)
-	if seq == 0 {
-		seq = t.seq + 1
-	}
-	t.seq = seq
+	t.seq++
+	seq := t.seq
 	data := encode(Envelope{V: 1, Type: "delta", Topic: name, Seq: seq, Data: mustJSON(d)})
 	t.history = append(t.history, message{seq: seq, at: time.Now(), data: data})
 	t.trim()
@@ -404,31 +421,51 @@ func (h *Hub) Publish(name string, seq int64, d Delta) int64 {
 	return seq
 }
 
-// Subscribe adds the client and replays from since. It returns false when
-// the history does not reach since, and the client must take a snapshot.
-func (h *Hub) Subscribe(c *Client, name string, since int64) bool {
+func (h *Hub) Cursor(name string) (string, int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.epoch, h.topic(name).seq
+}
+
+// Subscribe queues replay before it registers the client for live deltas.
+func (h *Hub) Subscribe(c *Client, name, epoch string, since *int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.topic(name)
+	delete(t.subs, c)
+	delete(c.topics, name)
+	t.trim()
+
+	first := len(t.history)
+	valid := epoch == h.epoch && since != nil && *since >= t.floor && *since <= t.seq
+	if valid {
+		first = sort.Search(len(t.history), func(i int) bool {
+			return t.history[i].seq > *since
+		})
+	}
+	if !valid || len(t.history)-first > cap(c.send)-len(c.send) {
+		select {
+		case c.send <- encode(Envelope{V: 1, Type: "resync", Topic: name}):
+		default:
+			go c.conn.Close(websocket.StatusPolicyViolation, "slow consumer")
+		}
+		return
+	}
+	// The hub lock serializes all queue producers. The writer only drains.
+	for _, m := range t.history[first:] {
+		c.send <- m.data
+	}
 	t.subs[c] = struct{}{}
 	c.topics[name] = struct{}{}
-	if since == 0 || len(t.history) == 0 || t.history[0].seq > since+1 {
-		return since == 0 && t.seq == 0 || since == t.seq
-	}
-	for _, m := range t.history {
-		if m.seq > since {
-			c.send <- m.data
-		}
-	}
-	return true
 }
 ```
 
 - A send buffer of 256 messages for each client is enough for a burst.
 - `Publish` holds the mutex while it writes to the channels.
   The writes are non-blocking, so the hold is short.
-- The `topic` method creates the topic on first use, and `trim` drops history older than one hour.
-- When `Subscribe` returns false, the handler reads a snapshot from the store, sends it with the current `seq`, and the deltas after it follow from the history.
+- The `topic` method creates the topic on first use. The `trim` method caps history by age and message count. Each eviction advances `floor` to the discarded sequence.
+- Create a fresh epoch when the hub starts. `Cursor` reads the epoch and topic sequence under the hub lock. A restart or a connection to another hub forces a fresh snapshot.
+- Enqueue every application message under the hub lock. Replay and control messages share the same bounded queue.
 
 ## The WebSocket handler
 
@@ -441,6 +478,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	defer conn.CloseNow()
 	conn.SetReadLimit(64 << 10)
 	c := &Client{userID: user.ID, conn: conn, send: make(chan []byte, 256), topics: map[string]struct{}{}}
 	h.add(c)
@@ -496,11 +534,11 @@ import { EnvelopeSchema, type Envelope } from "./protocol";
 
 type Handler = (e: Envelope) => void;
 
-class Socket {
+export class Socket {
   status = $state<"open" | "closed" | "connecting">("closed");
   #ws: WebSocket | undefined;
   #handlers = new Map<string, Set<Handler>>();
-  #since = new Map<string, number>();
+  #cursors = new Map<string, { epoch: string; since: number }>();
   #attempt = 0;
   #timer: number | undefined;
 
@@ -518,14 +556,28 @@ class Socket {
     ws.onopen = () => {
       this.status = "open";
       this.#attempt = 0;
-      for (const topic of this.#handlers.keys()) this.#send({ v: 1, type: "subscribe", topic, since: this.#since.get(topic) });
+      for (const topic of this.#handlers.keys()) this.#send({ v: 1, type: "subscribe", topic, ...this.#cursors.get(topic) });
     };
     ws.onmessage = (ev) => {
-      const parsed = v.safeParse(EnvelopeSchema, JSON.parse(ev.data));
-      if (!parsed.success) return;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(ev.data);
+      } catch {
+        ws.close();
+        return;
+      }
+      const parsed = v.safeParse(EnvelopeSchema, payload);
+      if (!parsed.success) {
+        ws.close();
+        return;
+      }
       const e = parsed.output;
-      if ("seq" in e && e.topic) this.#since.set(e.topic, e.seq);
-      for (const h of this.#handlers.get("topic" in e ? e.topic : "") ?? []) h(e);
+      if (!("topic" in e)) return;
+      if (e.type === "resync") this.#cursors.delete(e.topic);
+      const cursor = this.#cursors.get(e.topic);
+      if (e.type === "delta" && (!cursor || e.seq <= cursor.since)) return;
+      for (const handler of this.#handlers.get(e.topic) ?? []) handler(e);
+      if (e.type === "delta" && cursor) cursor.since = e.seq;
     };
     ws.onclose = () => {
       this.#ws = undefined;
@@ -539,16 +591,24 @@ class Socket {
     if (!set) {
       set = new Set();
       this.#handlers.set(topic, set);
-      if (this.status === "open") this.#send({ v: 1, type: "subscribe", topic, since: this.#since.get(topic) });
+      if (this.status === "open") this.#send({ v: 1, type: "subscribe", topic, ...this.#cursors.get(topic) });
     }
     set.add(handler);
     return () => {
       set?.delete(handler);
       if (set?.size === 0) {
         this.#handlers.delete(topic);
+        this.#cursors.delete(topic);
         if (this.status === "open") this.#send({ v: 1, type: "unsubscribe", topic });
       }
     };
+  }
+
+  resume(topic: string, epoch: string, since: number): void {
+    this.#cursors.set(topic, { epoch, since });
+    if (this.status === "open" && this.#handlers.has(topic)) {
+      this.#send({ v: 1, type: "subscribe", topic, epoch, since });
+    }
   }
 
   #send(e: Envelope): void {
@@ -571,7 +631,7 @@ export const socket = new Socket(`${location.protocol === "https:" ? "wss" : "ws
 - The browser sends the session cookie with the upgrade.
   No token goes in the URL.
 - A view calls `subscribe` in `$effect` and returns the unsubscribe function.
-- A `resync` envelope makes the view get a snapshot through the API, and reset `since` for the topic to the `seq` of the snapshot.
+- On `resync`, request and install the API snapshot, then call `resume` with its cursor. Apply each delta synchronously before the socket advances the cursor.
 - A hidden tab does not reconnect.
   The `visibilitychange` listener reconnects when the tab shows again.
 - A unit test replaces `WebSocket` with a fake class, see `testing.md`.

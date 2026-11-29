@@ -77,8 +77,8 @@ func TestSubscribeReplaysHistory(t *testing.T) {
 	srv := httptest.NewServer(withTestUser(hub.ServeWS))
 	defer srv.Close()
 
-	hub.Publish("inventory", 0, Delta{Op: "upsert", ID: "a"})
-	hub.Publish("inventory", 0, Delta{Op: "upsert", ID: "b"})
+	hub.Publish("inventory", Delta{Op: "upsert", ID: "a"})
+	hub.Publish("inventory", Delta{Op: "upsert", ID: "b"})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -88,8 +88,9 @@ func TestSubscribeReplaysHistory(t *testing.T) {
 	}
 	defer conn.CloseNow()
 
+	epoch, _ := hub.Cursor("inventory")
 	since := int64(1)
-	if err := wsjson.Write(ctx, conn, Envelope{V: 1, Type: "subscribe", Topic: "inventory", Since: &since}); err != nil {
+	if err := wsjson.Write(ctx, conn, Envelope{V: 1, Type: "subscribe", Topic: "inventory", Epoch: epoch, Since: &since}); err != nil {
 		t.Fatal(err)
 	}
 	var got Envelope
@@ -104,7 +105,8 @@ func TestSubscribeReplaysHistory(t *testing.T) {
 
 - `withTestUser` puts a fixed user in the context, so the test skips the login.
 - `wsjson` is `github.com/coder/websocket/wsjson`.
-- Add tests for a `since` that is too old, which expects `resync`, and for a slow client, which expects a close.
+- Test an expired cursor, a different epoch, and replay that cannot fit in the send queue. Expect `resync` when the queue can hold it. Check that live delivery waits for the next valid subscription. Test that a full send queue closes the slow client.
+- In PostgreSQL, hold the cursor lock in one transaction while a second writer attempts to allocate an ID. Check that the second waits and that the relay sees both committed rows in order. Drain more than one page in the same wake-up.
 
 ## Store tests against a database
 
@@ -174,6 +176,7 @@ beforeEach(() => {
 test("sends the subscriptions again after a reconnect", async () => {
   const { Socket } = await import("./ws.svelte");
   const s = new Socket("ws://test/ws");
+  s.resume("inventory", "epoch-1", 6);
   s.subscribe("inventory", () => {});
   s.connect();
   const first = FakeSocket.instances[0];
@@ -183,13 +186,13 @@ test("sends the subscriptions again after a reconnect", async () => {
   vi.advanceTimersByTime(2000);
   const second = FakeSocket.instances[1];
   second?.onopen?.();
-  expect(second?.sent).toContain(JSON.stringify({ v: 1, type: "subscribe", topic: "inventory", since: 7 }));
+  expect(second?.sent).toContain(JSON.stringify({ v: 1, type: "subscribe", topic: "inventory", epoch: "epoch-1", since: 7 }));
 });
 ```
 
 - Export the `Socket` class next to the `socket` instance for the tests.
 - Test the schemas with one valid and one invalid payload each.
-- Test the settings store: `update` writes once after one second, and a 409 reloads.
+- Test the settings store with delayed writes. Edits made during a write stay pending. A 409 keeps the draft until the user resolves the conflict. Test both conflict choices.
 - Test a component with `@testing-library/svelte`: render `Modal.svelte`, and check `aria-labelledby` and the `cancel` guard.
   `jsdom` has no `showModal`, so stub it on `HTMLDialogElement.prototype`.
 
