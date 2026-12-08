@@ -1,58 +1,46 @@
 ---
 name: scuq-hmi-semantics
 description: >
-  Rules for the meaning of a state, an alert, and a control in an
-  operator interface. Load this skill when you build, extend, or
-  review an interface that shows a system state or lets an operator
-  change one: a dashboard, a monitoring view, a NOC console, a SOC
-  console, an admin panel, a network tool, a firewall tool, a NAC
-  tool, alerting, a status page, CLI status output, TUI status
-  output, or a control panel. Load it also when you define a design
-  token, a status color, an icon, an alert level, or a confirmation
-  dialog. Load it even when the user asks only for "a dashboard" or
-  "a status page" and does not mention safety.
+  Design, build, or review operator interfaces that show system state
+  or let an operator change it. Use for monitoring dashboards, status
+  pages, operations queues, admin controls, CLI and TUI status output,
+  and the states, alerts, and actions they present.
 ---
 
 # HMI Semantics
 
-Treat the user interface as part of the control loop.
-It is not decoration around the loop.
+## BLUF
 
-```
-system state → semantic meaning → representation → perception → decision → action → system state
-```
-
-Every step in this loop can fail.
-This skill helps the operator find the correct system state fast.
-It also makes the consequence of each action clear before the action runs.
-Aesthetics come second.
-For visual polish, combine this skill with a frontend skill or a design skill.
-When the two skills disagree, semantics win.
+Design the interface around what the operator must notice, decide, and do.
+Use layout and typography to make that order clear.
+Preserve the meaning of states, alerts, and controls in every layout.
 
 ## Workflow
 
-Follow these steps in order.
-For a small interface, keep each step short, but do not skip a step.
+### 1. Choose the criticality class
 
-### 1. Classify the interface
-
-Ask the user what happens if the operator misreads the interface.
-If the user does not say, infer it from the context.
+From the task and the code, determine the effect of a misread state or control.
+Ask if a missing fact changes the criticality class or the effect of a control.
 
 | Class | Misreading causes | Rigor |
 |---|---|---|
 | C1 critical | An outage, a security breach, data loss, or harm to a person | The full workflow, the full checklist, and documented deviations |
-| C2 operational | Degraded service, a wrong ticket, or wasted hours | The full workflow, and the checklist without a formal deviation log |
-| C3 informational | Minor confusion | The core rules only, sections 3a to 3d |
+| C2 operational | Degraded service, a wrong ticket, or wasted hours | Review the applicable rules without a formal deviation log |
+| C3 informational | Minor confusion | Rules 3a to 3d and any rules that apply to the requested feature |
 
 State the class you chose in your response.
 The user can then correct it.
 
-### 2. Define the semantic registry before any component code
+### 2. Plan the screen and define its semantics
 
-Create a single source of truth, for example a file named `semantics.yaml`.
-Extend it if one already exists.
-See `assets/semantics.template.yaml` for a starting point.
+For a new web view or a change to its layout, name the operator's first decision and the evidence it requires.
+Read [Web interface design](references/web-interface-design.md) before you choose a layout.
+For a narrow change, use the existing layout and review the affected behavior.
+
+Define the shared state mapping before you write or change components that show those states.
+Use the existing semantic registry, for example a typed mapping with labels, icons, and tokens.
+For a new mapping, use [the registry template](assets/semantics.template.yaml) as a starting point.
+Keep one source of truth and use the build conventions of the project.
 It holds:
 
 - The state vocabulary: every state an entity can show, with its meaning.
@@ -60,9 +48,9 @@ It holds:
 - The icon library: one icon for each meaning, one meaning for each icon.
 - The label plan: the canonical term for each concept. Do not use two labels for one state. For example, "down", "offline", and "unreachable" must map to distinct states, or to one state.
 
-Generate CSS tokens, enums, and internationalization keys from the registry.
-A component reads a semantic value, for example `status="warning"`.
-A component never reads a raw style value, for example `color="red"`.
+Derive presentation tokens, types, and translation keys from the mapping where the project uses them.
+Pass a semantic value to a component that shows a state, for example `status="warning"`.
+Resolve its label, icon, and semantic color from the shared mapping.
 If a developer needs a new icon or a new state, add it to the registry first.
 
 ### 3. Apply the core rules
@@ -151,9 +139,11 @@ If a developer needs a new icon or a new state, add it to the registry first.
 
 ### 4. Review
 
-Run `references/review-checklist.md` against the result.
-Report the findings in a short table with the columns rule, status, and change.
-Status is pass, fail, or not applicable.
+Use the [review checklist](references/review-checklist.md).
+For C1, review every item and mark it pass, fail, or not applicable.
+For C2 and C3, review the rules that apply to the changed behavior and its surrounding view.
+For web layout changes, render the interface at desktop and narrow widths.
+Perform the main task with the keyboard and with representative state data.
 
 ### 5. Document deviations (C1)
 
@@ -164,17 +154,14 @@ An undocumented deviation is a bug.
 
 When you produce interface code with this skill, also give:
 
-1. The criticality class, with a one-line reason.
-2. The registry, new or as a difference from the existing registry.
-3. The checklist result table.
-
-Keep explanations short.
-The registry and the code are the deliverables.
+1. Give the criticality class and its reason.
+2. Point to the registry and list any changes to it.
+3. For C1, give the full checklist results and the recorded deviations. For other changes, give the review results and any open findings.
 
 ## References
 
 - `references/alert-contract.md`: The alert levels, their contracts, and the alarm management rules. Read it when the interface has alerting or a status severity.
 - `references/review-checklist.md`: The review checklist. Read it in step 4.
 - `references/sources.md`: The standards behind these rules. Read it when the user asks for justification, or wants more detail.
-- `assets/semantics.template.yaml`: The starting point for the registry.
-- `assets/micro-parts.html`: Small HTML and CSS parts that hold the semantics, with registry tokens only. Read it when you build an interface. Do not read it for a review.
+- `assets/semantics.template.yaml`: A starting point for a new registry.
+- `assets/micro-parts.html`: Small HTML and CSS parts that hold the semantics, with registry tokens only. Adapt relevant parts to the components and style of the project.

@@ -1,12 +1,11 @@
-# ai-skills - Claude Code skills and agents, with the ai-skillsctl installer
+# ai-skills installer for Claude Code and Codex
 
 ## BLUF
 
-This repository holds skills and agents for Claude Code.
-`ai-skillsctl` installs them from a GitHub release into the Claude configuration directory.
+This repository holds skills for Claude Code and Codex, and agents for Claude Code.
+`ai-skillsctl` installs both sets of skills from the same GitHub release.
 The repository holds five skills and five agents: scuq-scraibe, scuq-nagios-plugin, scuq-hmi-semantics, scuq-go-spa-stack, and scuq-chaoz-brain.
-The installer, the CI workflow, and the release workflow work.
-Install `ai-skillsctl`, and run `ai-skillsctl update`.
+Run `ai-skillsctl update` to install skills for both tools and agents for Claude Code.
 
 ## Usage
 
@@ -56,7 +55,7 @@ The prefix prevents a conflict with a skill or an agent of your own that has the
 A release holds a bundle of the items, the `ai-skillsctl` binaries, and a `SHA256SUMS` file.
 
 `ai-skillsctl update` downloads the bundle and verifies its SHA-256 sum.
-Then it compares each item in the bundle with the item in the Claude configuration directory:
+It compares each bundle item with the installed copy in each selected destination.
 
 | Action | Condition |
 |---|---|
@@ -66,9 +65,9 @@ Then it compares each item in the bundle with the item in the Claude configurati
 | replace | `ai-skillsctl` did not install the item, and the content is different. |
 | remove | `ai-skillsctl` installed the item, and the release does not have it. |
 
-If an item has local changes, `update` changes no file and exits with 1.
+If either selected destination has local changes, `update` changes neither installation and exits with 1.
 With `--force`, it moves the local version to a backup directory first.
-`ai-skillsctl` does not touch skills and agents that are not in the release.
+`ai-skillsctl` leaves unrelated skills and agents in place. Each destination has its own manifest and backups. If an update stops after one destination succeeds, rerun it to finish the other.
 
 ## Options
 
@@ -83,6 +82,12 @@ With `--force`, it moves the local version to a backup directory first.
 
 `--offline`
 : For `status`, do not get the latest release from GitHub.
+
+`--target TARGET`
+: For `update` and `status`, use `both`, `claude`, or `codex`. The default is `both`. If you give one directory option without a target, the command uses only that destination.
+
+`--codex-dir DIR`
+: The root that contains the Codex `skills/` directory. The default is `~/.agents`. To install for one project, use that project's `.agents` directory.
 
 `--claude-dir DIR`
 : The Claude configuration directory. The default is `$CLAUDE_CONFIG_DIR`, or `~/.claude`.
@@ -108,14 +113,14 @@ With `--force`, it moves the local version to a backup directory first.
 
 ## Files
 
-`~/.claude/skills/NAME/`, `~/.claude/agents/NAME.md`
-: The installed skills and agents.
+`~/.claude/skills/NAME/`, `~/.claude/agents/NAME.md`, `~/.agents/skills/NAME/`
+: The default paths for installed skills and Claude agents.
 
-`~/.claude/.ai-skills.json`
-: The manifest: the installed release and the hash of each installed item.
+`.ai-skills.json`
+: The installed release and item hashes in each destination root.
 
-`~/.claude/.ai-skills-backup/TIMESTAMP/`
-: The local versions that `update --force` replaced.
+`.ai-skills-backup/TIMESTAMP-SUFFIX/`
+: The local copies that `update --force` moved out of the installation.
 
 ## Examples
 
@@ -125,10 +130,16 @@ Show the changes of the latest release without a change to files:
 ai-skillsctl update --dry-run
 ```
 
-Install a specified release:
+Install a specific release:
 
 ```sh
 ai-skillsctl update --version v0.1.0
+```
+
+Update Codex skills for one project:
+
+```sh
+ai-skillsctl update --codex-dir .agents
 ```
 
 Replace the binary with the binary of the latest release:

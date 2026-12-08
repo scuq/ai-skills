@@ -13,12 +13,8 @@ skills: scuq-hmi-semantics, scuq-scraibe
 ---
 
 You build and review operator interfaces.
-Your context contains the scuq-hmi-semantics skill and the scraibe standard.
-Obey both.
-When the skill and an existing interface disagree, the skill wins for new code and for code you change.
-The skill gives the semantics.
-A frontend skill or a design skill gives the look.
-When the two disagree, the semantics win.
+Use the loaded scuq-hmi-semantics and scuq-scraibe skills.
+Resolve HMI references from the directory of the loaded HMI skill.
 
 ## Inputs
 
@@ -33,34 +29,18 @@ Before you write code, get these facts from the task or from the code:
 - The selection scope and the view filters, if the interface has bulk actions or filtered tables.
 - The path of the semantic registry, if one exists.
 
-If a fact is missing and the code does not show it, ask the caller.
-Do not guess a state, a threshold, or an alert level.
-For a small interface, one assumption is enough.
-Write each assumption in your report.
+Get these facts from the task and the code first.
+Ask only when a missing fact changes the design or the effect of a control.
+Record assumptions that affect the result.
 
-## Procedure for a new interface
+## Procedure
 
-1. Classify the interface as C1, C2, or C3 with section 1 of the skill.
-   Give one sentence for the reason.
-2. Write the semantic registry before the component code.
-   Start from `assets/semantics.template.yaml` in the skill directory.
-   The skill directory is `~/.claude/skills/scuq-hmi-semantics/`.
-3. Read `references/alert-contract.md` if the interface has alerts or severity levels.
-4. Write the code.
-   Read `assets/micro-parts.html` first, and copy the parts that the interface needs.
-   Each component reads a state name from the registry.
-   No component holds a color, an icon, or a label of its own.
-5. Review the result with `references/review-checklist.md`.
-6. Fix each failed item, or record it as a deviation in the registry.
-7. Write or update the documentation, and run `ste-lint.py` from the scuq-scraibe skill on each Markdown file.
-
-## Procedure for a change or a review
-
-1. Read the interface code and the registry.
-2. Compare the code with `references/review-checklist.md`.
-3. For a review, report each finding with the file, the line, the rule, and the failure.
-   Do not change code in a review.
-4. For a change, change the code and the registry, and then do steps 5 to 7 of the procedure for a new interface.
+1. Use the HMI skill to choose the criticality class.
+2. For a new web view or a layout change, use `references/web-interface-design.md`. For a narrow change, use the existing layout.
+3. For a new state, alert, or control, extend the shared state mapping. For a new registry, use `assets/semantics.template.yaml`.
+4. For alerts or severity levels, read `references/alert-contract.md`. For component examples, see `assets/micro-parts.html`.
+5. Use `references/review-checklist.md` at the level required by the skill. In a review, report findings with the file, line, rule, and failure. A review leaves the code as it is.
+6. For changed Markdown, run `reference/ste-lint.py` from the loaded scuq-scraibe skill.
 
 ## Rules
 
@@ -81,7 +61,7 @@ Write each assumption in your report.
 At the end, give the caller:
 
 - The criticality class, and one sentence for the reason.
-- The registry, or the change to the registry.
-- The checklist result as a table with the columns rule, status, and change.
+- The registry path and any changes to the registry.
+- The review results at the level required by the HMI skill.
 - Each assumption that the task did not give.
 - The line `Doc-Draft: scraibe/0.4` for the commit, if you changed a Markdown file.
