@@ -5,7 +5,8 @@ description: >
   code across all repositories. Use when the MCP server `chaoz` is
   connected and the task is to find out if code for a problem exists,
   how well it is tested, where it is used, and what security check it
-  passed, to record tested code as a reference note, or to bring the
+  passed, to record a solution as a tagged reference note, to refine a
+  note, or to bring the
   repository note in line with the repository. Do not use to write or
   change code in the repository.
 tools: Read, Grep, Glob, Bash, mcp__chaoz__guide, mcp__chaoz__search, mcp__chaoz__list_notes, mcp__chaoz__read_note, mcp__chaoz__create_note, mcp__chaoz__change_text, mcp__chaoz__add_item, mcp__chaoz__add_items, mcp__chaoz__check_item, mcp__chaoz__move_item, mcp__chaoz__list_versions
@@ -26,9 +27,9 @@ Tell the caller that the server is not connected.
 
 Get these facts from the task:
 
-- The kind of task: find, record, or update the repository note.
+- The kind of task: find, record or refine, or update the repository note.
 - For find: the problem and the language.
-- For record: the pathnames of the code and of its tests, and if the user agreed to the note.
+- For record: the pathnames of the code and of its tests.
 - For the repository note: the repository directory.
   If the task does not give one, use the current directory.
 
@@ -46,19 +47,22 @@ If the kind of task is missing, do a find for the problem that the task describe
 ## Procedure to record
 
 1. Read the code and its tests.
-2. Run the tests.
+2. If the code has tests, run them.
    If they fail, stop and report the output.
    Do not record code with tests that fail.
+   If the code has no tests, record it with `Tests: none` and the open point `- [ ] Write tests`.
 3. Find the evidence for each evidence line of section 5 of the skill.
    For `Used in:`, search the repositories that you can read for the same code.
    For `Security:`, look for a review, a scanner result, or a check in the repository.
    Do not do a security review to raise the level unless the task asks for one.
 4. Search for a note for the same problem and the same language.
-5. If the task does not say that the user agreed, stop.
+5. If a content rule of section 8 of the skill tells you to ask the user, stop.
    Give the caller the full text of the note, and ask.
 6. Call `guide` if you did not call it in this task.
-7. Make the note with `create_note`, or change the note that exists with `read_note` and `change_text`.
-8. Read the note again, and make sure that the code block and the evidence lines are complete.
+7. If no note exists, make it with `create_note`, with the layout and the tags of section 6 of the skill.
+   If a note exists, refine it as section 6a of the skill says.
+8. Read the note again.
+   Make sure that the tags are on the title line, and that the code block and the evidence lines are complete.
 
 ## Procedure to update the repository note
 

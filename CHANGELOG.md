@@ -6,6 +6,12 @@ This project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- scuq-chaoz-brain: Claude records a good solution to a problem of many projects as a reference note. It does this in the same task, without a question to the user. Examples are a fast search, a secure OIDC sign-in, a web server that is ready for the internet, and a parser for credentials. Code without tests gets `Tests: none` and an open point.
+- scuq-chaoz-brain: Each reference note has one language tag `#ref/<language>` and one to three topic tags `#topic/<topic>` on the title line. A table gives 18 topic tags, so that each session and each AI with access to chaoz finds the notes.
+- scuq-chaoz-brain: A new section gives the rules to refine a note. After a change to the code, Claude writes the evidence lines again. Open points stay in the note as tasks.
+
 ## [0.10.0] - 2026-12-08
 
 ### Added
