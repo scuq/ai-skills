@@ -26,6 +26,8 @@ GitHub releases distribute the skills and agents, and `ai-skillsctl update` inst
 | scuq-hmi-semantics micro-parts | Gives small HTML and CSS parts that hold the semantics, with registry tokens only. | done |
 | scuq-go-spa-stack skill | Gives the rules and a suggested stack for a single-page application with a Go server, WebSocket push, and no database, PostgreSQL 18, or MongoDB 8. | done |
 | scuq-go-spa-stack agent | Plans, writes, extends, and reviews such applications with the scuq-go-spa-stack skill. | done |
+| scuq-chaoz-brain skill | Makes chaoz the central memory for code across all repositories. It gives a search before new code, evidence lines for tests, use, and security, and one repository note for each repository. | done |
+| scuq-chaoz-brain agent | Finds and records code in chaoz, and keeps the repository note in line with the repository, with the scuq-chaoz-brain skill. | done |
 | scuq-go-spa-stack workstation mockup | Shows the workstation profile: a 30-column inventory grid, a dockable inspector, tabbed vulnerability details, a persistent bulk-edit panel, and a command palette. | planned |
 | `ai-skillsctl` | Installs and updates the skills and agents of a release in `~/.claude`. | done |
 | Release workflow | Publishes the `ai-skillsctl` binaries and the skill bundle for a version tag. | done |
