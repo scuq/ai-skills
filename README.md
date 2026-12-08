@@ -4,7 +4,7 @@
 
 This repository holds skills and agents for Claude Code.
 `ai-skillsctl` installs them from a GitHub release into the Claude configuration directory.
-Four skills and four agents are in the release: scuq-scraibe, scuq-nagios-plugin, scuq-hmi-semantics, and scuq-go-spa-stack.
+The repository holds five skills and five agents: scuq-scraibe, scuq-nagios-plugin, scuq-hmi-semantics, scuq-go-spa-stack, and scuq-chaoz-brain.
 The installer, the CI workflow, and the release workflow work.
 Install `ai-skillsctl`, and run `ai-skillsctl update`.
 
@@ -43,10 +43,12 @@ The repository holds these items:
 | `skills/scuq-nagios-plugin/` | The rules and a Go template for plugins for Nagios Core, Naemon, and Icinga 2 |
 | `skills/scuq-hmi-semantics/` | The rules for the meaning of a state, an alert, and a control in an operator interface |
 | `skills/scuq-go-spa-stack/` | The technology stack and the rules for a single-page application with a Go server and WebSocket push |
+| `skills/scuq-chaoz-brain/` | The rules for chaoz as the central memory for code across all repositories, when the MCP server `chaoz` is connected |
 | `agents/scuq-scraibe.md` | An agent that writes documentation in the scraibe standard |
 | `agents/scuq-nagios-plugin.md` | An agent that writes and reviews monitoring plugins |
 | `agents/scuq-hmi-semantics.md` | An agent that builds and reviews operator interfaces |
 | `agents/scuq-go-spa-stack.md` | An agent that writes and reviews single-page applications with a Go server |
+| `agents/scuq-chaoz-brain.md` | An agent that finds and records code in chaoz |
 
 Each skill and agent has the name prefix `scuq-`.
 The prefix prevents a conflict with a skill or an agent of your own that has the same name.

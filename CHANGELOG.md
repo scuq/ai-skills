@@ -6,6 +6,11 @@ This project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- scuq-chaoz-brain: A skill that makes chaoz the central memory for code across all repositories. It applies when the MCP server `chaoz` is connected. Claude reads the repository note at the start of work. It searches the reference notes before it writes code that is not specific to the project. Each reference note has the lines `Tests:`, `Used in:`, and `Security:`, each with a level and its evidence. The tracking of a project stays in its repository.
+- scuq-chaoz-brain: An agent that finds reference code in chaoz, and records tested code as a reference note. It also keeps the repository note in line with the repository.
+
 ## [0.8.1] - 2026-10-30
 
 ### Changed
