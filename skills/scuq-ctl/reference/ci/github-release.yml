@@ -1,0 +1,29 @@
+# Release workflow for a ctl binary on GitHub.
+# Put this file in .github/workflows/release.yml.
+#
+# A tag vX.Y.Z builds dist/* and makes a release with the files as
+# assets, the layout that "examplectl update" reads.
+#
+# Change before use: pin each action to a commit SHA.
+
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: bash build.sh "${GITHUB_REF_NAME}"
+      - run: gh release create "${GITHUB_REF_NAME}" dist/* --title "${GITHUB_REF_NAME}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

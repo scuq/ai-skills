@@ -9,7 +9,7 @@ description: >
   note, or to bring the
   repository note in line with the repository. Do not use to write or
   change code in the repository.
-tools: Read, Grep, Glob, Bash, mcp__chaoz__guide, mcp__chaoz__search, mcp__chaoz__list_notes, mcp__chaoz__read_note, mcp__chaoz__create_note, mcp__chaoz__change_text, mcp__chaoz__add_item, mcp__chaoz__add_items, mcp__chaoz__check_item, mcp__chaoz__move_item, mcp__chaoz__list_versions
+tools: Read, Grep, Glob, Bash, mcp__chaoz__guide, mcp__chaoz__index, mcp__chaoz__search, mcp__chaoz__list_notes, mcp__chaoz__read_note, mcp__chaoz__get_file, mcp__chaoz__get_image, mcp__chaoz__create_note, mcp__chaoz__change_text, mcp__chaoz__add_item, mcp__chaoz__add_items, mcp__chaoz__check_item, mcp__chaoz__move_item, mcp__chaoz__list_versions
 model: opus
 skills: scuq-chaoz-brain, scuq-scraibe
 ---
@@ -39,6 +39,7 @@ If the kind of task is missing, do a find for the problem that the task describe
 
 1. Do the steps of section 4 of the skill.
 2. Read each note that fits.
+   For a long note, read only the sections that the task needs, with `heading`.
 3. Compare the notes with the rules of section 5 of the skill.
 4. If a note names a source repository that is on this computer, make sure that the pathname in `Source:` exists.
 5. Report as the Report section says.
@@ -82,6 +83,7 @@ If the kind of task is missing, do a find for the problem that the task describe
 - Never commit.
   Never push.
 - Use one call for one change to a note.
+- Before each `change_text`, read the full note with `read_note`, without `heading` and without `item`.
 
 ## Report
 

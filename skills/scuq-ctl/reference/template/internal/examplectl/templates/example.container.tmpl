@@ -1,0 +1,21 @@
+# Written by {{.Prog}}. Do not edit: {{.Prog}} init writes this file again.
+[Unit]
+Description=example service
+
+[Container]
+ContainerName=example
+Image={{.Image}}
+Network=example.network
+PublishPort={{.Listen}}:8080
+Volume=example-data.volume:/var/lib/example:Z
+Secret=example-app-key,type=mount,target=/run/secrets/app-key,mode=0400
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy={{.WantedBy}}

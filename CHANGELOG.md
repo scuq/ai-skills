@@ -6,6 +6,19 @@ This project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-15
+
+### Added
+
+- scuq-ctl: A skill with the rules and a Go template for a ctl binary. A ctl binary is one static program that operates the containers of one project on a host with podman and Quadlet. The template has an age secret store, image pins with `rollback`, a self-update from GitLab or GitHub, `status`, and `doctor`. Its `backup` and `restore` commands cover config files, secrets, PostgreSQL, MariaDB, MySQL, and MongoDB 7 and 8. The tests use a fake host. No test ran against podman, systemd, or a database server.
+- scuq-ctl: An agent that plans, writes, extends, and reviews ctl binaries with the scuq-ctl skill.
+
+### Changed
+
+- scuq-chaoz-brain: Claude uses the new `index` tool of chaoz to get the repository notes and the reference notes with their tags and headings in one call. Without `index`, it uses `list_notes`.
+- scuq-chaoz-brain: Claude reads only one section or one item of a long note when the task needs no more. Before a change, it still reads the full note, so that `change_text` keeps all lines.
+- scuq-chaoz-brain: At the start, Claude reads the AI memory notes that apply, with their attached files. A file from `get_file` goes into an empty temporary directory, and Claude reads it before use.
+
 ## [0.11.0] - 2026-12-08
 
 ### Changed

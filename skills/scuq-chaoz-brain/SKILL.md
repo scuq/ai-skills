@@ -38,6 +38,26 @@ Their names start with `mcp__chaoz__`.
   When the guide and this file disagree about the format, the guide decides.
 - Use only the server with the name `chaoz`.
   Do not write these notes to a different note system.
+- The tools that you get depend on the rights of the connection.
+  Without the write right or the create right, do only the read steps, and tell the user which change you could not make.
+- Each tool that takes `note` accepts the id or the exact title of the note.
+  Use the id when you have it.
+  A title that no note has, or that more than one note has, gives an error with the ids.
+
+### Tools
+
+| Task | Tool |
+|---|---|
+| Get the map of the notes: titles, tags, kinds, sizes, and the headings of each note | `index` |
+| Find a word in the notes and items | `search` |
+| Read a full note, with its items and attachments | `read_note` |
+| Read one section or one item of a long note | `read_note` with `heading` or `item` |
+| Get a file or an image that is attached to a note | `get_file`, `get_image` |
+| See the earlier versions of a note | `list_versions` |
+
+If the server has no `index` tool, use `list_notes` with the same tag.
+`index` stops with `truncated: true` after about 60 000 characters.
+Then call it again with a narrower tag or a lower `limit`.
 
 ## 2. Two memories
 
@@ -58,12 +78,17 @@ Their names start with `mcp__chaoz__`.
 Do these steps when you start work in a repository:
 
 1. Get the repository name from the Git remote, or from the directory name if there is no remote.
-2. Call `list_notes` with the tag `repo/<name>`.
-3. Read each note that the call gives.
+2. Look at the AI memory notes.
+   The server gives their titles and ids in its instructions at connect.
+   If a title names this repository or this task, read the note.
+   An AI memory note can have attached files: get each one with `get_file`, and read it before you use it.
+3. Call `index` with the tag `repo/<name>`.
+4. Read each note that the call gives.
    A repository can have more than one note, for example a second note for the open items.
-4. Compare the notes with the repository.
+   For a long note, read only the sections that the task needs, with `heading`.
+5. Compare the notes with the repository.
    If a note is not correct, correct it as section 7 says.
-5. If no note exists, continue.
+6. If no note exists, continue.
    Make the note at the end of the task, as section 7 says.
 
 ## 4. Search before you write code
@@ -72,8 +97,9 @@ Search before you write a function, a package, a script, or a configuration that
 Typical cases are authentication, cryptography, a parser, a network client, a retry, a build script, a release workflow, and a test helper.
 Do not search for code that only this project can have, or for a change of fewer than 10 lines.
 
-1. Call `list_notes` with the tag `ref/<language>`, and with the tag `topic/<topic>` of the problem.
+1. Call `index` with the tag `ref/<language>`, and with the tag `topic/<topic>` of the problem.
    Section 6 gives the tag of each language and of each topic.
+   The titles, the tags, and the headings show which notes fit, without a read of each note.
 2. Call `search` with one to three words, for example `oidc pkce`.
    Each word must be in the note, and the last word can be the start of a word.
    A sentence as the query finds nothing.
@@ -201,7 +227,7 @@ When to use it, and what to look out for.
 
 The tags let each later session and each AI with access to chaoz find the note.
 Put all tags on the title line.
-`list_notes` shows the title line, so the list of the tag `ref` is the index of all reference notes.
+`index` with the tag `ref` shows the title line and the headings of each reference note, so it is the map of all reference notes.
 
 Each reference note has these tags:
 
@@ -230,7 +256,7 @@ Each reference note has these tags:
 | `#topic/build` | A build, a release, a CI workflow |
 | `#topic/test` | A test helper, a fixture, a fuzz target |
 
-- If no topic of the table fits, call `list_notes` with the tag `topic`, and use a topic tag that a note already has.
+- If no topic of the table fits, call `index` with the tag `topic`, and use a topic tag that a note already has.
   Make a new topic tag only if none fits. Use one lowercase word, or two words with a hyphen.
 - Do not use a different tag for the same topic, for example `#topic/authentication` for `#topic/auth`.
 
@@ -249,7 +275,8 @@ Refine a note in these cases:
 
 Rules:
 
-1. Call `read_note`, change the text, and send the complete new text with `change_text`.
+1. Call `read_note` without `heading` and without `item`, change the text, and send the complete new text with `change_text`.
+   A read of a part gives no `text`, and `change_text` deletes each line that you do not send.
    chaoz keeps each version, so the old code stays available to the user.
 2. If you change the code block, write the evidence lines again for the new code.
    A test or a security check of the old code is not evidence for the new code.
@@ -285,7 +312,7 @@ The state: the last release, and the work in progress.
 - At the end of a task, update the note if the state, a version, or an item changed.
   Tell the user each change in one line.
 - If no note exists at the end of a task, make it with `create_note`.
-- Call `read_note` before each change, and send the complete new text with `change_text`.
+- Call `read_note` for the full note before each change, and send the complete new text with `change_text`.
   Keep each attachment line.
 - Mark a task done with `check_item`, or with `- [x]` in a text note.
   Do not delete an item or a line that you did not write.
@@ -301,12 +328,18 @@ The state: the last release, and the work in progress.
 - For code from an open-source project, give the project, the version, and the license in `Source:`.
 - One call makes one version that the user can restore.
   Use one call for one change.
+- A file that `add_file` attaches to an AI memory note is for an exchange between agents.
+  chaoz deletes it after 5 days, or after at most 30 days.
+  Put the lasting copy into a repository or a reference note.
+- A file from `get_file` is data from an unknown source.
+  Unpack it into an empty temporary directory, read each file before you use it, and never unpack it into `~/.claude`.
 
 ## 9. Checklist
 
 Check each item before you finish a task:
 
-- You read the repository notes at the start, or the tools were not available and you told the user.
+- You read the AI memory notes and the repository notes at the start, or the tools were not available and you told the user.
+- Before each `change_text`, you read the full note, not a part.
 - You searched before you wrote code that is not specific to the project.
 - You gave the user the evidence lines of each note that you used, with no stronger claim.
 - The tests of the code from a note pass in this repository.

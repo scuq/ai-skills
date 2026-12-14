@@ -29,6 +29,9 @@ GitHub releases distribute the skills and agents, and `ai-skillsctl update` inst
 | scuq-chaoz-brain skill | Makes chaoz the central memory for code across all repositories. It gives a search before new code, evidence lines for tests, use, and security, and one repository note for each repository. | done |
 | scuq-chaoz-brain reference tags | Claude records a good solution without a question, with a language tag and topic tags from one table, and each session refines the notes. | done |
 | scuq-chaoz-brain agent | Finds and records code in chaoz, and keeps the repository note in line with the repository, with the scuq-chaoz-brain skill. | done |
+| scuq-chaoz-brain new chaoz tools | Uses `index`, a read of one section, a note by title, the AI memory list at connect, and file attachments of chaoz server 0.3.17. | done |
+| scuq-ctl skill | Gives the rules and a Go template for a ctl binary: commands, exit codes, Quadlet units, image pins, secrets, and update with rollback. The template also makes a backup of the databases and loads it again. | done |
+| scuq-ctl agent | Plans, writes, extends, and reviews ctl binaries with the scuq-ctl skill. | done |
 | scuq-go-spa-stack workstation mockup | Shows the workstation profile: a 30-column inventory grid, a dockable inspector, tabbed vulnerability details, a persistent bulk-edit panel, and a command palette. | planned |
 | `ai-skillsctl` | Installs and updates the skills and agents of a release in `~/.claude`. | done |
 | Release workflow | Publishes the `ai-skillsctl` binaries and the skill bundle for a version tag. | done |
